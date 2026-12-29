@@ -1,0 +1,218 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/ardikabs/views/schemas/v1/config.schema.json",
+  "title": "CoreDNS views Configuration (v1)",
+  "description": "View-centric split-horizon DNS configuration for the CoreDNS views plugin. Interoperable between application/yaml and application/json.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "Optional JSON Schema reference for editor validation."
+    },
+    "version": {
+      "type": "integer",
+      "const": 1,
+      "default": 1,
+      "description": "Configuration schema version. Must be 1 when specified."
+    },
+    "defaults": {
+      "$ref": "#/$defs/Defaults"
+    },
+    "acls": {
+      "$ref": "#/$defs/ACLs"
+    },
+    "views": {
+      "type": "array",
+      "description": "Ordered list of split-horizon views. Longest-prefix CIDR match wins; declaration order breaks equal-length ties.",
+      "items": {
+        "$ref": "#/$defs/ViewSpec"
+      }
+    }
+  },
+  "$defs": {
+    "Defaults": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Fallback settings inherited by records and authoritative NODATA/NXDOMAIN replies.",
+      "properties": {
+        "ttl": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295,
+          "default": 300,
+          "description": "Default TTL in seconds inherited by records omitting ttl."
+        },
+        "fallback_view": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Optional baseline view name inherited by views that do not override a queried hostname."
+        },
+        "ns": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Authoritative nameservers returned for apex NS queries when not overridden inside a view."
+        },
+        "soa": {
+          "$ref": "#/$defs/SOAConfig"
+        }
+      }
+    },
+    "SOAConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Optional RFC 2308 SOA overrides emitted in the Authority section on authoritative NODATA and NXDOMAIN replies.",
+      "properties": {
+        "mname": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Primary nameserver domain name."
+        },
+        "rname": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Responsible mailbox domain name."
+        },
+        "serial": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295,
+          "description": "SOA serial number controlled by the control plane (e.g. YYYYMMDDnn). Falls back to snapshot Unix timestamp when omitted or 0."
+        },
+        "refresh": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295,
+          "default": 3600
+        },
+        "retry": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295,
+          "default": 600
+        },
+        "expire": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295,
+          "default": 86400
+        },
+        "negative_ttl": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295,
+          "default": 60,
+          "description": "RFC 2308 negative caching TTL in seconds."
+        }
+      }
+    },
+    "ACLs": {
+      "type": "object",
+      "description": "Reusable named CIDR or single-IP groups (BIND9 acl equivalent).",
+      "additionalProperties": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "minLength": 1,
+          "description": "IPv4/IPv6 CIDR prefix (e.g. 192.168.1.0/24) or single IP address."
+        }
+      }
+    },
+    "ViewSpec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name"],
+      "description": "A single split-horizon view co-locating its client matcher and DNS RRsets.",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Unique view identifier."
+        },
+        "fallback": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Optional per-view fallback view name overriding defaults.fallback_view."
+        },
+        "match": {
+          "$ref": "#/$defs/ClientMatch"
+        },
+        "records": {
+          "type": "array",
+          "description": "DNS RRsets served for clients matching this view.",
+          "items": {
+            "$ref": "#/$defs/RecordSpec"
+          }
+        }
+      }
+    },
+    "ClientMatch": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Client IP matcher referencing top-level ACLs and/or inline CIDR prefixes.",
+      "properties": {
+        "acls": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "References to named ACLs declared under top-level acls."
+        },
+        "prefixes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Inline IPv4/IPv6 CIDR prefixes or single IP addresses."
+        }
+      }
+    },
+    "RecordSpec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "type"],
+      "description": "An RFC 2181 DNS RRset for a (name, type) pair. Specify either value or values, never both.",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Domain name (normalized to lowercase FQDN). Supports RFC 4592 leftmost wildcard (*.example.internal)."
+        },
+        "ttl": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295,
+          "description": "RRset TTL in seconds. Inherits defaults.ttl when omitted or 0."
+        },
+        "type": {
+          "type": "string",
+          "enum": ["A", "AAAA", "CNAME", "TXT", "NS", "a", "aaaa", "cname", "txt", "ns"],
+          "description": "DNS resource record type."
+        },
+        "value": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Single record value. Mutually exclusive with values."
+        },
+        "values": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Multiple record values sharing ttl (RFC 2181 RRset). Mutually exclusive with value. CNAME allows at most one value."
+        }
+      },
+      "oneOf": [
+        { "required": ["value"] },
+        { "required": ["values"] }
+      ]
+    }
+  }
+}

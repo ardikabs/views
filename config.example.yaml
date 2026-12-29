@@ -1,0 +1,221 @@
+# yaml-language-server: $schema=./schemas/v1/config.schema.json
+# CoreDNS views plugin - version 1 base configuration example
+#
+# Use directly as the base pull config in Corefile:
+#   views {
+#       config config.example.yaml
+#       source netops  https://netops.internal/acls.yaml    acls
+#       source catalog https://catalog.internal/catalog.yaml records zone:svc.example.internal
+#       reload 20s
+#       fallthrough
+#   }
+#
+# See the bottom of this file for the exact YAML schema accepted by each
+# control-plane source scope (acls, records, views, defaults).
+
+# Schema version (required to be 1 when specified; defaults to 1 if omitted)
+version: 1
+
+# Global fallback settings inherited by records, views, and authoritative apex replies
+defaults:
+  # Default TTL in seconds for any record omitting `ttl` (default: 300)
+  ttl: 300
+
+  # Baseline view inherited by views that do not override a queried hostname.
+  # Must reference a view defined under `views:`. Overridden hostnames stay isolated
+  # (missing RR types return NODATA and never leak from fallback_view).
+  fallback_view: default
+
+  # Authoritative nameserver FQDNs synthesized for apex `NS` queries (`QType: NS`)
+  # when no explicit `type: NS` RRset exists in the matched view or fallback chain.
+  # Define each nameserver's IP as a regular `A`/`AAAA` record (see `default` view below).
+  # Defaults to `[defaults.soa.mname]` when omitted.
+  ns:
+    - ns1.example.internal
+    - ns2.example.internal
+
+  # RFC 1035/2308 Start of Authority (SOA) record returned on direct apex `SOA`
+  # queries and in the Authority section of authoritative `NODATA` / `NXDOMAIN` replies.
+  soa:
+    # Primary nameserver FQDN (default: ns1.<zone>)
+    mname: ns1.example.internal
+    # Responsible mailbox in DNS label form, e.g. hostmaster.example.internal (default: hostmaster.<zone>)
+    rname: hostmaster.example.internal
+    # Zone revision number (uint32, e.g. YYYYMMDDnn). Control plane should increment on
+    # each record change so all replicas serve an identical monotonic serial.
+    # Falls back to snapshot Unix timestamp when omitted or 0.
+    serial: 2026123001
+    # Secondary refresh interval in seconds, for RFC 1035 wire compliance (default: 3600 / 1h)
+    refresh: 3600
+    # Secondary retry interval in seconds after a failed refresh (default: 600 / 10m)
+    retry: 600
+    # Secondary expiration limit in seconds before discarding zone data (default: 86400 / 24h)
+    expire: 86400
+    # RFC 2308 negative caching TTL (`Minttl`) in seconds for NODATA/NXDOMAIN (default: 60 / 1m)
+    negative_ttl: 60
+
+# Reusable named CIDR groups (BIND9 acl equivalent)
+acls:
+  dc1-lan:
+    - 192.168.1.0/24
+    - 192.168.2.0/24
+  dc2-net:
+    - 10.10.0.0/16
+    - 10.100.0.0/16
+
+# Ordered split-horizon views.
+# Matching uses longest-prefix match; view order breaks equal-length ties.
+views:
+  - name: dc1
+    match:
+      acls:
+        - dc1-lan
+      prefixes:
+        - 172.18.0.0/16
+        - 10.10.1.50              # single IP normalized to 10.10.1.50/32
+    records:
+      - name: db.example.internal
+        type: CNAME
+        value: db-dc1.example.internal
+      - name: db-dc1.example.internal
+        ttl: 60
+        type: A
+        value: 100.64.1.100
+      - name: api.svc.example.internal
+        ttl: 60
+        type: A
+        values:                   # RFC 2181 RRset: shared TTL, multiple values
+          - 100.64.1.10
+          - 100.64.1.11
+      - name: "*.svc.example.internal"
+        ttl: 60
+        type: A
+        value: 100.64.1.200       # RFC 4592 wildcard (exact matches take precedence)
+      - name: env.example.internal
+        type: TXT
+        value: dc=dc1
+
+  - name: dc2
+    match:
+      acls:
+        - dc2-net
+    records:
+      - name: db.example.internal
+        type: CNAME
+        value: db-dc2.example.internal
+      - name: db-dc2.example.internal
+        ttl: 60
+        type: AAAA
+        value: 2001:db8:2::100
+      - name: api.svc.example.internal
+        ttl: 60
+        type: AAAA
+        value: 2001:db8:2::10
+      - name: env.example.internal
+        type: TXT
+        value: dc=dc2
+
+  - name: default
+    match:
+      prefixes:
+        - 0.0.0.0/0
+        - ::/0
+    records:
+      - name: example.internal    # zone apex ("@") record
+        type: A
+        value: 100.64.0.10
+      - name: ns1.example.internal
+        type: A
+        value: 100.64.0.28
+      - name: ns2.example.internal
+        type: A
+        value: 100.64.0.29
+      - name: ntp.example.internal
+        type: A
+        value: 100.64.0.123
+      - name: env.example.internal
+        type: TXT
+        value: dc=default
+
+# =============================================================================
+# Scoped Control-Plane Feed Examples
+# =============================================================================
+#
+# 1. Scope: `acls` (NetOps / IPAM feed)
+#    Corefile: `source netops https://netops.internal/acls.yaml acls`
+#    Allowed:  `acls`, `delete_acls`
+#    Rejected: `defaults`, `views`, `delete_views`, `delete_records`
+#
+#    version: 1
+#    acls:
+#      dc1-lan:
+#        - 192.168.1.0/24
+#        - 192.168.2.0/24
+#        - 192.168.3.0/24
+#      office-vpn:
+#        - 10.250.0.0/16
+#    delete_acls:
+#      - deprecated-subnet
+#
+# 2. Scope: `records` (Service Catalog / CI-CD feed)
+#    Corefile: `source catalog https://catalog.internal/records.yaml records view:dc1 zone:svc.example.internal`
+#    Allowed:  `views[].records` (on existing views only), `delete_records`
+#    Rejected: `defaults`, `acls`, `delete_acls`, `views[].match`, `delete_views`,
+#              creating new views, or names outside `view:` / `zone:` filters
+#
+#    version: 1
+#    views:
+#      - name: dc1
+#        records:
+#          - name: payments.svc.example.internal
+#            ttl: 30
+#            type: A
+#            values:
+#              - 100.64.1.40
+#              - 100.64.1.41
+#          - name: checkout.svc.example.internal
+#            ttl: 30
+#            type: CNAME
+#            value: payments.svc.example.internal
+#    delete_records:
+#      dc1:
+#        - name: legacy.svc.example.internal
+#          type: A
+#
+# 3. Scope: `views` (View Admin feed: matchers + records, no ACL/defaults changes)
+#    Corefile: `source regional https://dns.internal/regional.yaml views`
+#    Allowed:  `views` (`match` + `records`), `delete_views`, `delete_records`
+#    Rejected: `defaults`, `acls`, `delete_acls`
+#
+#    version: 1
+#    views:
+#      - name: canary
+#        match:
+#          prefixes:
+#            - 192.168.99.0/24
+#        records:
+#          - name: api.svc.example.internal
+#            ttl: 30
+#            type: A
+#            value: 100.64.99.10
+#
+# 4. Scope: `defaults` (Global TTL / SOA / NS policy feed)
+#    Corefile: `source policy https://dns.internal/defaults.yaml defaults`
+#    Allowed:  `defaults` (`ttl`, `fallback_view`, `ns`, `soa`)
+#    Rejected: `acls`, `views`, and all delete tombstones
+#
+#    version: 1
+#    defaults:
+#      ttl: 120
+#      fallback_view: default
+#      ns:
+#        - ns1.example.internal
+#        - ns2.example.internal
+#      soa:
+#        mname: ns1.example.internal
+#        rname: hostmaster.example.internal
+#        serial: 2026123002
+#        refresh: 3600
+#        retry: 600
+#        expire: 86400
+#        negative_ttl: 60
