@@ -1,10 +1,16 @@
 package main
 
 import (
+	"flag"
+	"log"
+
 	"github.com/ardikabs/views"
 )
 
 func main() {
+	outDir := flag.String("out", "./zones", "output directory for generated RFC 1035 zone files")
+	flag.Parse()
+
 	soa := views.SOA{
 		MName:            "ns1.example.internal",
 		RName:            "admin.example.internal",
@@ -83,8 +89,9 @@ func main() {
 		},
 	}
 
-	filepath := string("./data/generated")
 	for _, o := range origins {
-		o.Render(filepath)
+		if err := o.Render(*outDir); err != nil {
+			log.Fatalf("render %s: %v", o.Name, err)
+		}
 	}
 }

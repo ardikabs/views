@@ -1,6 +1,9 @@
 package main
 
 import (
+	"log"
+	"slices"
+
 	_ "github.com/ardikabs/views"
 	_ "github.com/coredns/coredns/core/plugin"
 
@@ -9,17 +12,20 @@ import (
 )
 
 func init() {
+	directives := slices.Clone(dnsserver.Directives)
 
-	var i int
-	for i = 0; i < len(dnsserver.Directives); i++ {
-		if dnsserver.Directives[i] == "loadbalance" {
-			break
-		}
+	// Place "views" directly after "loadbalance" (so loadbalance can shuffle
+	// multi-RR view answers) and before authoritative backends like "hosts" and "file".
+	idx := slices.Index(directives, "loadbalance")
+	if idx >= 0 {
+		directives = slices.Insert(directives, idx+1, "views")
+	} else {
+		directives = append(directives, "views")
 	}
 
-	dnsserver.Directives = append(dnsserver.Directives, "")
-	copy(dnsserver.Directives[i+1:], dnsserver.Directives[i:])
-	dnsserver.Directives[i] = "views"
+	if err := dnsserver.SetDirectives(directives); err != nil {
+		log.Fatalf("register views directive: %v", err)
+	}
 }
 
 func main() {

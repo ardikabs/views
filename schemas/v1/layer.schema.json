@@ -1,0 +1,189 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/ardikabs/views/schemas/v1/layer.schema.json",
+  "title": "CoreDNS views Source Layer (v1)",
+  "description": "Partial or complete configuration overlay contributed by a Corefile `source` pull feed, Go Source provider, or webhook `/v1/sources/{name}` call. Interoperable between application/yaml and application/json.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "Optional JSON Schema reference for editor validation."
+    },
+    "name": {
+      "type": "string",
+      "description": "Optional source layer name (must match path parameter on PUT /v1/sources/{name} if provided)."
+    },
+    "priority": {
+      "type": "integer",
+      "description": "Merge priority (ascending; higher priority overrides lower). Defaults to 100+ for pull sources and 1000 for dynamic overlays."
+    },
+    "kind": {
+      "type": "string",
+      "enum": ["pull", "dynamic"],
+      "description": "Layer management kind (set automatically by CoreDNS)."
+    },
+    "updated_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "Last update timestamp in RFC 3339 format (set automatically by CoreDNS)."
+    },
+    "version": {
+      "type": "integer",
+      "const": 1,
+      "default": 1,
+      "description": "Configuration schema version. Must be 1 when specified."
+    },
+    "defaults": {
+      "$ref": "#/$defs/Defaults"
+    },
+    "acls": {
+      "$ref": "#/$defs/ACLs"
+    },
+    "views": {
+      "type": "array",
+      "description": "Views to add or merge onto lower layers. Omitting match on an existing view inherits the lower layer's match rules.",
+      "items": {
+        "$ref": "#/$defs/ViewSpec"
+      }
+    },
+    "delete_acls": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "description": "Named ACLs to delete from lower layers."
+    },
+    "delete_views": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "description": "Named views to delete from lower layers."
+    },
+    "delete_records": {
+      "type": "object",
+      "description": "Per-view RRset tombstones to delete from lower layers (keyed by view name).",
+      "additionalProperties": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/RecordDeleteSpec"
+        }
+      }
+    }
+  },
+  "$defs": {
+    "Defaults": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "ttl": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "fallback_view": {
+          "type": "string",
+          "minLength": 1
+        },
+        "ns": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "soa": {
+          "$ref": "#/$defs/SOAConfig"
+        }
+      }
+    },
+    "SOAConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mname": { "type": "string", "minLength": 1 },
+        "rname": { "type": "string", "minLength": 1 },
+        "serial": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
+        "refresh": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
+        "retry": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
+        "expire": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
+        "negative_ttl": { "type": "integer", "minimum": 0, "maximum": 4294967295 }
+      }
+    },
+    "ACLs": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "array",
+        "items": { "type": "string", "minLength": 1 }
+      }
+    },
+    "ViewSpec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "fallback": { "type": "string", "minLength": 1 },
+        "match": { "$ref": "#/$defs/ClientMatch" },
+        "records": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/RecordSpec" }
+        }
+      }
+    },
+    "ClientMatch": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "acls": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "prefixes": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "RecordSpec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "type"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "ttl": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
+        "type": {
+          "type": "string",
+          "enum": ["A", "AAAA", "CNAME", "TXT", "NS", "a", "aaaa", "cname", "txt", "ns"]
+        },
+        "value": { "type": "string", "minLength": 1 },
+        "values": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "minLength": 1 }
+        }
+      },
+      "oneOf": [
+        { "required": ["value"] },
+        { "required": ["values"] }
+      ]
+    },
+    "RecordDeleteSpec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name"],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Domain name to remove from the view."
+        },
+        "type": {
+          "type": "string",
+          "enum": ["A", "AAAA", "CNAME", "TXT", "NS", "a", "aaaa", "cname", "txt", "ns"],
+          "description": "Optional DNS RR type. When omitted, all record types for name are removed."
+        }
+      }
+    }
+  }
+}

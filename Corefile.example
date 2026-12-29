@@ -20,19 +20,44 @@ local:65353 {
     forward . 1.1.1.1 8.8.8.8
 }
 
+# Authoritative split-horizon server block.
+# IMPORTANT: Do NOT enable CoreDNS's `cache` plugin in this server block;
+# `cache` is not view-aware and would leak answers across client views.
 example.internal {
     reload 10s
+    metadata
     log
     errors
     loadbalance round_robin
 
     views {
-        client data/clients.yaml
-        record data/records.yaml
+        # Base configuration (data-plane baseline; see config.example.yaml)
+        config config.example.yaml
+
+        # Optional least-privilege pull feeds from external control planes:
+        # source netops  https://10.0.0.11/acls.yaml    acls
+        # source catalog https://10.0.0.12/records.yaml records view:dc1 zone:svc.example.internal
+        # source_auth netops  bearer env:NETOPS_FEED_TOKEN
+        # source_tls  netops  /etc/coredns/tls/ca.pem /etc/coredns/tls/client.crt /etc/coredns/tls/client.key
         reload 20s
+        timeout 5s
+
+        # Webhook endpoint:
+        # Use `webhook :8053 readonly` in multi-replica pull-only deployments.
+        webhook :8053
+        # webhook_secret env:VIEWS_WEBHOOK_SECRET
+        # webhook_persist overlays.yaml
+        # source_policy netops-push acls
+        # source_policy deploy-bot  records view:dc1 zone:svc.example.internal
+
+        # `views` is fallthrough-aware: when a downstream plugin (such as `file` or `forward`)
+        # is configured, misses pass to it; when no next plugin exists, `views` safely returns
+        # authoritative NXDOMAIN (with RFC 2308 SOA) instead of SERVFAIL.
+        fallthrough
     }
 
-    file data/generated/db.example.internal example.internal {
-        reload 10s
-    }
+    # Optional fallback authoritative zone (generate with: make seed)
+    # file zones/db.example.internal example.internal {
+    #     reload 10s
+    # }
 }
